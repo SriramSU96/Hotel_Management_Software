@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
-import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Pressable, Text, View } from 'react-native';
 import { C } from '../theme';
 import { Skeleton } from './ui';
 
-/* A table with a header row and sortable columns on wide screens (tablet / browser), one card per row on phones. */
+/* A table with a header row and sortable columns when there is room (tablet, browser), one card per row otherwise.
+   It decides by its own width, so it works beside a sidebar too. */
 
 export interface Sort { key: string; dir: 'asc' | 'desc' }
 
@@ -19,7 +20,7 @@ export interface Column<T> {
   cell: (row: T) => ReactNode;
 }
 
-export const WIDE = 900;
+export const WIDE = 820;
 
 export function DataTable<T>({ columns, rows, rowKey, onRowPress, sort, onSort, renderCard, loading, dim, empty, footer }: {
   columns: Column<T>[];
@@ -28,7 +29,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, sort, onSort, 
   onRowPress?: (row: T) => void;
   sort?: Sort;
   onSort?: (s: Sort) => void;
-  /** One row as a card (phones). */
+  /** One row as a card (narrow). */
   renderCard: (row: T) => ReactNode;
   loading?: boolean;
   /** Re-fetching after a page / filter change: old rows stay, slightly faded. */
@@ -36,8 +37,8 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, sort, onSort, 
   empty?: ReactNode;
   footer?: ReactNode;
 }) {
-  const { width } = useWindowDimensions();
-  const wide = width >= WIDE;
+  const [cw, setCw] = useState(0);
+  const wide = cw >= WIDE;
 
   if (!loading && rows.length === 0 && empty) return <>{empty}</>;
 
@@ -48,7 +49,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, sort, onSort, 
   const cellBox = (c: Column<T>) => (c.width ? { width: c.width } : { flex: 1, minWidth: 120 });
 
   return (
-    <View style={{ backgroundColor: C.card, borderRadius: 12, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
+    <View onLayout={(e) => setCw(e.nativeEvent.layout.width)} style={{ backgroundColor: C.card, borderRadius: 16, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
       {wide && (
         <View style={{ flexDirection: 'row', backgroundColor: C.headBg, borderBottomWidth: 1, borderColor: C.line }}>
           {columns.map((c) => {
@@ -56,7 +57,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, sort, onSort, 
             const can = !!c.sortable && !!onSort;
             return (
               <Pressable key={c.key} disabled={!can} onPress={() => press(c)} accessibilityRole={can ? 'button' : undefined}
-                style={[{ paddingHorizontal: 14, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: c.align === 'right' ? 'flex-end' : 'flex-start' }, cellBox(c)]}>
+                style={[{ paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: c.align === 'right' ? 'flex-end' : 'flex-start' }, cellBox(c)]}>
                 <Text style={{ fontSize: 12, fontWeight: '700', letterSpacing: 0.4, color: active ? C.forest : C.soft }}>{c.header.toUpperCase()}</Text>
                 {can ? <Text style={{ fontSize: 10, color: active ? C.forest : '#b5b9ae' }}>{active ? (sort!.dir === 'asc' ? '\u25b2' : '\u25bc') : '\u21c5'}</Text> : null}
               </Pressable>
@@ -72,7 +73,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, sort, onSort, 
             const last = i === rows.length - 1;
             return (
               <Pressable key={rowKey(r)} disabled={!onRowPress} onPress={() => onRowPress?.(r)}
-                style={({ pressed }) => ({ borderBottomWidth: last ? 0 : 1, borderColor: C.line, backgroundColor: pressed ? '#faf9f5' : C.card, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch' })}>
+                style={({ pressed }) => ({ borderBottomWidth: last ? 0 : 1, borderColor: C.line, backgroundColor: pressed ? '#faf9f5' : C.card, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch', minHeight: wide ? 56 : undefined })}>
                 {wide
                   ? columns.map((c) => (
                     <View key={c.key} style={[{ paddingHorizontal: 14, paddingVertical: 12, justifyContent: 'center', alignItems: c.align === 'right' ? 'flex-end' : 'flex-start' }, cellBox(c)]}>{c.cell(r)}</View>
