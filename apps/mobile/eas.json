@@ -5,6 +5,10 @@
       "distribution": "internal",
       "android": { "buildType": "apk" }
     },
+    "ios-simulator": {
+      "extends": "preview",
+      "ios": { "simulator": true }
+    },
     "production": {
       "autoIncrement": true
     }

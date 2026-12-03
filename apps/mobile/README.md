@@ -2,7 +2,9 @@
 
 One React Native / Expo codebase that runs in the browser and as an Android app. It talks to the same server as the web app (`apps/server`).
 
-Screens: sign in, New order (menu, cart, **type-in quantity**, notes, discount, confirm, cash/UPI payment), Orders (header, sort, filters, paginator, order detail, cancel, complete), Kitchen (accept / ready), More (account, sign out). Reports, stock, menu prices and settings stay in the web app.
+Screens (same permissions as the web app): sign in, **Dashboard**, **New order** (menu, cart, type-in quantity, notes, discount, and payment on the same screen), **Orders** (header, sort, filters, paginator, bill, cancel, complete), **Kitchen**, **Stock** (levels, stock in / count / waste, ledger, purchases), **Money** (cash drawer, expenses), and under More: Verify bills, Print queue, Menu & prices, Tables & QR, Customers, Settings (team, restaurant, history).
+
+Tablet: collapsible side menu (icons only until you tap the arrow). Phone: bottom tabs. Not in the app (use the web app): reports and exports, printing and message setup, product photos, QR card printing, receiving stock with a supplier bill.
 
 ## 1. Server (one time)
 
@@ -71,6 +73,15 @@ cd apps/mobile
 The script checks all of the above, fixes what it can and tells you what is missing. The first build takes 10+ minutes. Output: `apps/mobile/AMMAS.apk`. Copy it to the phone and open it, or `adb install -r AMMAS.apk`.
 
 Why these steps: the Android native build creates file paths longer than Windows' default 260-character limit. Long paths must be on **and** the Android SDK's default CMake (3.22.1) is too old to use them, which is why 3.31.6 is needed. `app.config.js` asks for 3.31.6 only on Windows; cloud builds (Linux) keep the default. Details: https://docs.expo.dev/troubleshooting/windows-long-paths/
+
+### C. iPhone / iPad
+
+The same code runs on iOS. Windows cannot build iOS locally, so iOS uses the cloud build or Expo Go:
+
+- **Try it today, free:** install **Expo Go** from the App Store, run `npx expo start` in `apps/mobile`, and scan the QR code with the iPhone camera. The phone and PC must be on the same Wi-Fi.
+- **Simulator build** (for a Mac): `npm run ios:sim` in `apps/mobile`.
+- **Install on real iPhones / iPads or TestFlight:** needs an Apple Developer account (paid, 99 USD / year). Then `eas login`, `npm run ios:cloud` (EAS asks to sign in to your Apple account and registers the devices), and install from the link or submit to TestFlight with `eas submit -p ios`.
+- iOS allows plain `http://` only for local-network addresses (`192.168.x.x`, `10.x.x.x`, `.local`). A server on the internet needs `https://`. The first launch asks for Local Network permission: tap Allow.
 
 ## 5. Web build (optional)
 

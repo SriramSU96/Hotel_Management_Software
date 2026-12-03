@@ -8,7 +8,7 @@ if ($v -lt [version]'22.13.0') { throw "Node $v is too old for this Expo SDK. In
 
 npm install --legacy-peer-deps
 # Expo picks the exact versions that belong to this SDK
-npx expo install expo-status-bar expo-secure-store expo-build-properties react-native-safe-area-context react-native-web react-dom "@expo/metro-runtime"
+npx expo install expo-status-bar expo-secure-store expo-build-properties react-native-safe-area-context react-native-web react-dom "@expo/metro-runtime" "@expo/vector-icons"
 npm install --legacy-peer-deps @tanstack/react-query zustand
 npm install --legacy-peer-deps -D typescript "@types/react"
 npx expo install --fix
