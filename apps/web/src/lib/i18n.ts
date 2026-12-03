@@ -34,7 +34,7 @@ const TA: Record<string, string> = {
   'Mark order complete': 'ஆர்டரை முடிக்கவும்', 'Start next order': 'அடுத்த ஆர்டர்',
   'Showing': 'காட்டுவது', 'Rows': 'வரிசைகள்', 'Previous': 'முந்தையது', 'Next': 'அடுத்தது', 'Search': 'தேடு', 'Type': 'வகை', 'Status': 'நிலை', 'Payment': 'பணம் செலுத்தல்',
   'Reset filters': 'வடிகட்டிகளை அழி', 'Bill no': 'பில் எண்', 'Items': 'பொருட்கள்', 'Date & time': 'தேதி & நேரம்', 'From': 'முதல்', 'To': 'வரை',
-  'Confirmed': 'உறுதி செய்யப்பட்டது', 'Completed': 'முடிந்தது', 'Cancelled': 'ரத்து செய்யப்பட்டது', 'Draft': 'வரைவு', 'Any': 'எதுவும்',
+  'Confirmed': 'உறுதி செய்யப்பட்டது', 'Completed': 'முடிந்தது', 'Cancelled': 'ரத்து செய்யப்பட்டது', 'Draft': 'வரைவு', 'Any': 'எதுவும்', 'Confirm & Pay': 'உறுதி செய்து பணம் செலுத்து', 'Confirm, pay later': 'உறுதி செய், பின்னர் செலுத்து',
   'No orders match these filters': 'இந்த வடிகட்டிகளுக்கு ஆர்டர் இல்லை',
 };
 

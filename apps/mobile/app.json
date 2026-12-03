@@ -10,6 +10,14 @@
     "android": {
       "package": "com.ammas.pos"
     },
+    "ios": {
+      "bundleIdentifier": "com.ammas.pos",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "AMMAS connects to the restaurant server on your local network.",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
+    },
     "web": {
       "bundler": "metro",
       "output": "single",
