@@ -5,12 +5,12 @@ import { Bag, ForkKnife, Star, MagnifyingGlass, Minus, NotePencil, Plus, Shoppin
 import { api } from '../lib/api';
 import { useCart } from '../lib/cart';
 import { priceFor, useCategories, useProducts, useSettings, useTables } from '../lib/queries';
-import { inr } from '../lib/format';
+import { inr, toPaise } from '../lib/format';
 import { useLocalName, useT } from '../lib/i18n';
 import { Button, Empty, ErrorNote, Modal, Segmented, Skeleton, inputCls } from '../components/ui';
 import ProductTile from '../components/ProductTile';
 import QtyInput from '../components/QtyInput';
-import BillModal from '../components/BillModal';
+import { BillPanel } from '../components/BillModal';
 import { toast, errText } from '../lib/toast';
 import { useAuth } from '../lib/auth';
 
@@ -51,32 +51,63 @@ export default function POS() {
   }, [products.data, cat, q]);
 
   const quick = useMemo(() => (products.data ?? []).filter((p) => p.starred && p.status === 'AVAILABLE'), [products.data]);
-  const qtyOf = (id: string) => cart.lines.find((l) => l.productId === id)?.qty ?? 0;
+  const placed = !!cart.placedOrderId; // the order is saved: the panel shows its bill, the menu starts fresh
+  const qtyOf = (id: string) => (placed ? 0 : cart.lines.find((l) => l.productId === id)?.qty ?? 0);
+  const add = (p: Parameters<typeof cart.add>[0]) => { if (cart.placedOrderId) cart.reset(); cart.add(p); };
   const count = cart.lines.reduce((a, l) => a + l.qty, 0);
   const needsTable = cart.type === 'DINE_IN' && !!settings?.useTables && !cart.tableId;
 
+  type PayChoice = { method: 'CASH' | 'UPI'; given: string };
   const place = useMutation({
-    mutationFn: () => api<{ order: { _id: string } }>('/orders', {
-      body: {
-        idempotencyKey: cart.key, type: cart.type, tableId: cart.tableId, confirm: true,
-        items: cart.lines.map((l) => ({ productId: l.productId, qty: l.qty, note: l.note })),
-        discountPaise: cart.discountPaise || undefined, customerName: cart.customerName || undefined, customerPhone: cart.customerPhone || undefined,
-      },
-    }),
-    onSuccess: (r) => {
-      cart.setPlaced(r.order._id);
-      if (settings?.browserPrint?.autoPrintBill) printReceipt(r.order._id, 'BILL').catch((e) => toast.error(errText(e)));
-      setCartOpen(false);
+    // One tap: confirm the order and, when a payment is chosen, take it too. If the payment fails the order is still
+    // saved and the panel shows the unpaid bill so the cashier can try again.
+    mutationFn: async (pay?: PayChoice) => {
+      const r = await api<{ order: { _id: string; totalPaise: number; paidPaise: number } }>('/orders', {
+        body: {
+          idempotencyKey: cart.key, type: cart.type, tableId: cart.tableId, confirm: true,
+          items: cart.lines.map((l) => ({ productId: l.productId, qty: l.qty, note: l.note })),
+          discountPaise: cart.discountPaise || undefined, customerName: cart.customerName || undefined, customerPhone: cart.customerPhone || undefined,
+        },
+      });
+      const id = r.order._id;
+      const due = r.order.totalPaise - r.order.paidPaise;
+      let paid = false;
+      let payError: unknown = null;
+      if (pay && due > 0) {
+        try {
+          await api(`/orders/${id}/payments`, {
+            body: {
+              idempotencyKey: `${cart.key}-pay`, method: pay.method, amountPaise: due,
+              tenderedPaise: pay.method === 'CASH' && pay.given ? toPaise(pay.given) : undefined,
+              upiVerified: pay.method === 'UPI' ? true : undefined, // tapping Confirm & Pay is the cashier's confirmation
+            },
+          });
+          paid = true;
+        } catch (e) { payError = e; }
+      }
+      return { id, paid, payError };
+    },
+    onSuccess: ({ id, paid, payError }) => {
+      cart.setPlaced(id);
+      if (payError) toast.error(`Order saved, payment not taken: ${errText(payError)}`);
+      else if (paid) toast.ok(t('Paid'));
+      // browser printing: once, after the payment (or right after confirming when paying later and auto-print is on)
+      const auto = !!settings?.browserPrint?.autoPrintBill;
+      if (paid ? (settings?.printerConnection === 'BROWSER' || auto) : auto) printReceipt(id, 'BILL').catch((e) => toast.error(errText(e)));
       qc.invalidateQueries({ queryKey: ['tables'] });
       qc.invalidateQueries({ queryKey: ['orders'] });
+      qc.invalidateQueries({ queryKey: ['order', id] });
     },
     // the cart is kept on any failure; the same key makes a retry safe
     onError: (e) => { toast.error(errText(e)); qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['tables'] }); },
   });
 
-  const cartPanel = (
+  const finish = () => { cart.reset(); setCartOpen(false); };
+  const cartPanel = cart.placedOrderId ? (
+    <div className="p-4"><BillPanel compact orderId={cart.placedOrderId} onDone={finish} /></div>
+  ) : (
     <CartPanel totals={totals} count={count} needsTable={needsTable} busy={place.isPending} error={place.error}
-      onConfirm={() => place.mutate()} onNote={setNoteFor} tablesData={tables.data ?? []} parcel={!!settings?.parcelEnabled} useTables={!!settings?.useTables} discounts={!!settings?.discountsEnabled && can('orders.discount')} />
+      onConfirm={(pay) => place.mutate(pay)} canPay={can('payments.record')} onNote={setNoteFor} tablesData={tables.data ?? []} parcel={!!settings?.parcelEnabled} useTables={!!settings?.useTables} discounts={!!settings?.discountsEnabled && can('orders.discount')} />
   );
 
   return (
@@ -89,7 +120,7 @@ export default function POS() {
               {quick.map((p) => {
                 const n = qtyOf(p._id);
                 return (
-                  <button key={p._id} onClick={() => cart.add(p)} aria-label={`${nm(p)} ${inr(priceFor(p, cart.type), { short: true })}`}
+                  <button key={p._id} onClick={() => add(p)} aria-label={`${nm(p)} ${inr(priceFor(p, cart.type), { short: true })}`}
                     className={`press relative flex min-h-12 w-[128px] shrink-0 min-[640px]:w-auto min-[640px]:shrink flex-col items-start justify-center rounded-lg border bg-card px-3 py-2 text-left ${n > 0 ? 'border-forest ring-1 ring-forest' : 'border-line'}`}>
                     <span className="line-clamp-2 w-full pr-1 text-[13px] font-medium leading-tight">{nm(p)}</span>
                     <span className="num text-sm font-semibold text-forest">{inr(priceFor(p, cart.type), { short: true })}</span>
@@ -120,7 +151,7 @@ export default function POS() {
         : visible.length === 0 ? <Empty title="Nothing found" hint="Try another word or category." icon={<ForkKnife size={36} />} />
         : (
           <div className="grid grid-cols-2 gap-3 min-[560px]:grid-cols-3 min-[760px]:grid-cols-2 min-[1000px]:grid-cols-3 min-[1500px]:grid-cols-4 min-[1750px]:grid-cols-5">
-            {visible.map((p, i) => <ProductTile key={p._id} p={p} index={i} type={cart.type} qty={qtyOf(p._id)} onTap={() => cart.add(p)} onMinus={() => cart.setQty(p._id, qtyOf(p._id) - 1)} onQty={(n) => cart.setQty(p._id, n)} />)}
+            {visible.map((p, i) => <ProductTile key={p._id} p={p} index={i} type={cart.type} qty={qtyOf(p._id)} onTap={() => add(p)} onMinus={() => cart.setQty(p._id, qtyOf(p._id) - 1)} onQty={(n) => cart.setQty(p._id, n)} />)}
           </div>
         )}
       </section>
@@ -140,19 +171,23 @@ export default function POS() {
       <Modal open={cartOpen} onClose={() => setCartOpen(false)} title="Your order">{cartPanel}</Modal>
 
       <NoteModal id={noteFor} onClose={() => setNoteFor(null)} />
-      {cart.placedOrderId && <BillModal orderId={cart.placedOrderId} onDone={() => { cart.reset(); }} />}
     </div>
   );
 }
 
-function CartPanel({ totals, count, needsTable, busy, error, onConfirm, onNote, tablesData, parcel, discounts, useTables }: {
-  totals: ReturnType<typeof useTotals>; count: number; needsTable: boolean; busy: boolean; error: unknown; onConfirm: () => void; onNote: (id: string) => void;
+function CartPanel({ totals, count, needsTable, busy, error, onConfirm, canPay, onNote, tablesData, parcel, discounts, useTables }: {
+  totals: ReturnType<typeof useTotals>; count: number; needsTable: boolean; busy: boolean; error: unknown; onConfirm: (pay?: { method: 'CASH' | 'UPI'; given: string }) => void; canPay: boolean; onNote: (id: string) => void;
   tablesData: { _id: string; label: string; activeOrderId?: string | null }[]; parcel: boolean; discounts: boolean; useTables: boolean;
 }) {
   const t = useT();
   const nm = useLocalName();
   const cart = useCart();
   const [more, setMore] = useState(false);
+  const [method, setMethod] = useState<'CASH' | 'UPI'>('CASH');
+  const [given, setGiven] = useState('');
+  const change = method === 'CASH' && given ? toPaise(given) - totals.total : null;
+  const short = change !== null && change < 0;
+  const quick = [totals.total, Math.ceil(totals.total / 5000) * 5000, Math.ceil(totals.total / 10000) * 10000, 50000].filter((v, i, a) => v >= totals.total && a.indexOf(v) === i).slice(0, 4);
   return (
     <div className="flex flex-col gap-3 p-4">
       <div className={`grid gap-1.5 ${parcel ? 'grid-cols-3' : 'grid-cols-2'}`} role="tablist">
@@ -230,7 +265,37 @@ function CartPanel({ totals, count, needsTable, busy, error, onConfirm, onNote, 
             <div className="mt-1 flex items-baseline justify-between"><dt className="text-base font-medium">{t('Total')}</dt><dd className="num text-2xl font-bold text-forest">{inr(totals.total)}</dd></div>
           </dl>
           <ErrorNote error={error} />
-          <Button size="lg" variant="primary" disabled={busy || needsTable} onClick={onConfirm}>{busy ? '...' : t('Confirm Order')}</Button>
+          {canPay && (
+            <div className="flex flex-col gap-3 rounded-[10px] bg-black/[0.03] p-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium">{t('Payment')}</span>
+                <div className="inline-flex rounded-lg bg-black/5 p-1">
+                  {(['CASH', 'UPI'] as const).map((m) => (
+                    <button key={m} onClick={() => setMethod(m)} aria-pressed={method === m} className={`press min-h-10 rounded-lg px-5 text-sm font-bold ${method === m ? 'bg-forest text-white shadow-soft' : 'text-ink-soft'}`}>{t(m === 'CASH' ? 'Cash' : 'UPI')}</button>
+                  ))}
+                </div>
+              </div>
+              {method === 'CASH' && (
+                <>
+                  <label className="flex flex-col gap-1.5 text-[13px] font-medium">{t('Amount received')}
+                    <input className={`${inputCls} num text-xl`} inputMode="decimal" value={given} onChange={(e) => setGiven(e.target.value)} placeholder={String(totals.total / 100)} />
+                  </label>
+                  <div className="flex flex-wrap gap-2">{quick.map((v) => <button key={v} onClick={() => setGiven(String(v / 100))} className="press num min-h-10 rounded-lg bg-white px-4 text-sm font-medium ring-1 ring-line hover:bg-forest-soft">{inr(v, { short: true, symbol: false })}</button>)}</div>
+                  {change !== null && (change >= 0
+                    ? <p className="rounded-lg bg-forest-soft px-3 py-2 text-sm font-medium text-forest">{t('Change to give')}: <span className="num text-lg font-bold">{inr(change)}</span></p>
+                    : <p className="rounded-lg bg-[#f7e3df] px-3 py-2 text-sm font-medium text-bad">Short by <span className="num font-bold">{inr(-change)}</span></p>)}
+                </>
+              )}
+            </div>
+          )}
+          {canPay ? (
+            <>
+              <Button size="lg" variant="primary" disabled={busy || needsTable || short} onClick={() => onConfirm({ method, given })}>{busy ? '...' : `${t('Confirm & Pay')} ${inr(totals.total, { short: true })}`}</Button>
+              <Button variant="soft" disabled={busy || needsTable} onClick={() => onConfirm()}>{t('Confirm, pay later')}</Button>
+            </>
+          ) : (
+            <Button size="lg" variant="primary" disabled={busy || needsTable} onClick={() => onConfirm()}>{busy ? '...' : t('Confirm Order')}</Button>
+          )}
           <Button variant="ghost" size="sm" onClick={() => cart.reset()} disabled={busy}>{t('Clear')}</Button>
         </>
       )}

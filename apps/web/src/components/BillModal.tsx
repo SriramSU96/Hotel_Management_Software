@@ -12,11 +12,23 @@ import { useAuth } from '../lib/auth';
 import { useSettings } from '../lib/queries';
 import { printReceipt } from '../lib/printing';
 
-/**
- * Shown right after an order is confirmed. Printing and payment are separate steps:
- * a printer problem never blocks or repeats the sale.
- */
+/** The bill as a popup (used from the Orders page to take a payment later). */
 export default function BillModal({ orderId, onDone }: { orderId: string; onDone: () => void }) {
+  const q = useQuery({ queryKey: ['order', orderId], queryFn: () => api<any>(`/orders/${orderId}`) });
+  const billNo = q.data?.order?.billNo;
+  return (
+    <Modal open onClose={onDone} title={q.data ? `Bill ${billNo ?? ''}` : '...'} wide>
+      <BillPanel orderId={orderId} onDone={onDone} />
+    </Modal>
+  );
+}
+
+/**
+ * The bill itself: totals, print status, payment, digital receipt. Used inside the popup above and, with `compact`,
+ * inline in the New Order panel so taking an order and paying for it stay on one screen.
+ * Printing and payment are separate steps: a printer problem never blocks or repeats the sale.
+ */
+export function BillPanel({ orderId, onDone, compact = false }: { orderId: string; onDone: () => void; compact?: boolean }) {
   const t = useT();
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -58,88 +70,102 @@ export default function BillModal({ orderId, onDone }: { orderId: string; onDone
     onSuccess: () => qc.invalidateQueries({ queryKey: ['order', orderId] }),
     onError: (e) => toast.error(errText(e)),
   });
-  // After payment: print the bill and close the popup straight away (no second "Paid" screen).
-  // Browser mode prints from this computer; if the printer did not respond, the failed bill is sent again.
-  // A bill that is already printing or printed is not printed twice.
+  // After a payment made here: print the bill (browser mode prints from this computer; if the printer did not respond,
+  // the failed bill is sent again). A bill that is already printing or printed is not printed twice.
+  // The popup closes straight away; the inline panel stays so the cashier can see the result.
   const onPaid = () => {
     if (state === 'browser') printNow('BILL');
     else if (state === 'failed' && bill) retry.mutate();
     qc.invalidateQueries();
-    onDone();
+    if (!compact) onDone();
   };
 
-  if (!order) return <Modal open onClose={() => {}} title="..."><p className="text-ink-soft">Loading...</p></Modal>;
+  if (!order) return <p className="text-ink-soft">Loading...</p>;
   const due = order.totalPaise - order.paidPaise;
 
-  return (
-    <Modal open onClose={onDone} title={`Bill ${order.billNo ?? ''}`} wide>
-      <div className="grid gap-6 min-[768px]:grid-cols-2">
-        <div className="flex flex-col gap-4">
-          <div className="flex items-baseline justify-between rounded-[10px] bg-forest px-6 py-5 text-white">
-            <div>
-              <div className="mb-1"><TypePill type={order.type} table={order.tableLabel} /></div>
-              <p className="num text-4xl font-bold">{inr(order.totalPaise)}</p>
-            </div>
-            <Badge tone={order.paymentStatus === 'PAID' ? 'ok' : order.paymentStatus === 'PARTIALLY_PAID' ? 'warn' : 'bad'}>
-              {order.paymentStatus === 'PAID' ? t('Paid') : order.paymentStatus === 'PARTIALLY_PAID' ? t('Partly paid') : t('Unpaid')}
-            </Badge>
-          </div>
-
-          {/* Print status */}
-          {state === 'browser' && (
-            <div className="grid gap-2">
-              <Button size="lg" onClick={() => printNow('BILL')}><Printer size={22} />{printedLocal ? 'Print bill again (copy)' : 'Print bill'}</Button>
-              <Button variant="ghost" onClick={() => printNow('KOT')}>Print kitchen ticket</Button>
-            </div>
-          )}
-          {state === 'printing' && <Status icon={<Printer size={26} className="pulse-dot" />} tone="info" title={t('Printing...')} />}
-          {state === 'printed' && <Status icon={<CheckCircle size={26} weight="fill" />} tone="ok" title={t('Bill printed')} />}
-          {state === 'sent' && <Status icon={<CheckCircle size={26} />} tone="ok" title={t('Sent to printer')} sub="Printer did not confirm. Check paper." />}
-          {state === 'skipped' && <Status icon={<WarningCircle size={26} />} tone="warn" title="No paper copy for this bill" sub="Marked as not printed." />}
-          {state === 'failed' && (
-            <div className="rounded-[10px] bg-gold-soft p-4">
-              <div className="flex items-start gap-3 text-warn">
-                <WarningCircle size={28} weight="fill" className="mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-lg font-bold">{t('Bill saved. Printer is not responding.')}</p>
-                  {bill?.lastError && <p className="text-sm">{bill.lastError}</p>}
-                </div>
-              </div>
-              <div className="mt-4 grid gap-2">
-                <Button onClick={() => retry.mutate()} disabled={retry.isPending || !bill}><ArrowsClockwise size={20} />{t('Retry Print')}</Button>
-                <Button variant="soft" onClick={() => printNow('BILL')}><Printer size={20} />Print from this computer</Button>
-                <Button variant="soft" onClick={() => setShowReceipt(true)}><QrCode size={20} />{t('Digital Receipt')}</Button>
-                <Button variant="ghost" onClick={() => skip.mutate()} disabled={skip.isPending}>{t('Continue Without Printing')}</Button>
-              </div>
-              <p className="mt-3 text-xs text-ink-soft">Order is saved. It prints when the printer is back.</p>
-            </div>
-          )}
-          {state !== 'failed' && (
-            <button onClick={() => setShowReceipt(true)} className="press inline-flex min-h-11 items-center gap-2 self-start text-sm font-medium text-forest underline underline-offset-4"><DeviceMobile size={18} />{t('Digital Receipt')}</button>
-          )}
-
-          <ul className="divide-y divide-line rounded-[10px] border border-line">
-            {order.items.map((i: any) => (
-              <li key={i._id} className="flex justify-between gap-3 px-4 py-3 text-[15px]"><span><span className="num font-bold">{i.qty}</span> × {i.name}{i.note && <em className="block text-sm text-warn not-italic">{i.note}</em>}</span><span className="num">{inr(i.unitPricePaise * i.qty)}</span></li>
-            ))}
-          </ul>
-        </div>
-
-        <div>
-          {due > 0 ? <PaymentForm order={order} due={due} canPay={can('payments.record')} onPaid={onPaid} /> : (
-            <div className="rounded-[10px] bg-forest-soft p-6 text-forest">
-              <CheckCircle size={40} weight="fill" />
-              <p className="mt-2 text-xl font-bold">{t('Paid')}</p>
-              <p className="num text-sm">{inr(order.paidPaise)}</p>
-            </div>
-          )}
-          <div className="mt-6 flex flex-col gap-2">
-            <Button variant={due > 0 ? 'ghost' : 'primary'} size="lg" onClick={onDone}>{due > 0 ? 'Pay later' : 'Close'}</Button>
-          </div>
-        </div>
+  const summary = (
+    <div className="flex items-baseline justify-between rounded-[10px] bg-forest px-6 py-5 text-white">
+      <div>
+        <div className="mb-1 flex items-center gap-3"><TypePill type={order.type} table={order.tableLabel} />{compact && order.billNo && <span className="num text-sm text-white/70">{order.billNo}</span>}</div>
+        <p className="num text-4xl font-bold">{inr(order.totalPaise)}</p>
       </div>
+      <Badge tone={order.paymentStatus === 'PAID' ? 'ok' : order.paymentStatus === 'PARTIALLY_PAID' ? 'warn' : 'bad'}>
+        {order.paymentStatus === 'PAID' ? t('Paid') : order.paymentStatus === 'PARTIALLY_PAID' ? t('Partly paid') : t('Unpaid')}
+      </Badge>
+    </div>
+  );
+
+  const printBlock = (
+    <div className="flex flex-col gap-4">
+      {state === 'browser' && (
+        <div className="grid gap-2">
+          <Button size="lg" onClick={() => printNow('BILL')}><Printer size={22} />{printedLocal ? 'Print bill again (copy)' : 'Print bill'}</Button>
+          <Button variant="ghost" onClick={() => printNow('KOT')}>Print kitchen ticket</Button>
+        </div>
+      )}
+      {state === 'printing' && <Status icon={<Printer size={26} className="pulse-dot" />} tone="info" title={t('Printing...')} />}
+      {state === 'printed' && <Status icon={<CheckCircle size={26} weight="fill" />} tone="ok" title={t('Bill printed')} />}
+      {state === 'sent' && <Status icon={<CheckCircle size={26} />} tone="ok" title={t('Sent to printer')} sub="Printer did not confirm. Check paper." />}
+      {state === 'skipped' && <Status icon={<WarningCircle size={26} />} tone="warn" title="No paper copy for this bill" sub="Marked as not printed." />}
+      {state === 'failed' && (
+        <div className="rounded-[10px] bg-gold-soft p-4">
+          <div className="flex items-start gap-3 text-warn">
+            <WarningCircle size={28} weight="fill" className="mt-0.5 shrink-0" />
+            <div>
+              <p className="text-lg font-bold">{t('Bill saved. Printer is not responding.')}</p>
+              {bill?.lastError && <p className="text-sm">{bill.lastError}</p>}
+            </div>
+          </div>
+          <div className="mt-4 grid gap-2">
+            <Button onClick={() => retry.mutate()} disabled={retry.isPending || !bill}><ArrowsClockwise size={20} />{t('Retry Print')}</Button>
+            <Button variant="soft" onClick={() => printNow('BILL')}><Printer size={20} />Print from this computer</Button>
+            <Button variant="soft" onClick={() => setShowReceipt(true)}><QrCode size={20} />{t('Digital Receipt')}</Button>
+            <Button variant="ghost" onClick={() => skip.mutate()} disabled={skip.isPending}>{t('Continue Without Printing')}</Button>
+          </div>
+          <p className="mt-3 text-xs text-ink-soft">Order is saved. It prints when the printer is back.</p>
+        </div>
+      )}
+      {state !== 'failed' && (
+        <button onClick={() => setShowReceipt(true)} className="press inline-flex min-h-11 items-center gap-2 self-start text-sm font-medium text-forest underline underline-offset-4"><DeviceMobile size={18} />{t('Digital Receipt')}</button>
+      )}
+    </div>
+  );
+
+  const itemsList = (
+    <ul className="divide-y divide-line rounded-[10px] border border-line">
+      {order.items.map((i: any) => (
+        <li key={i._id} className="flex justify-between gap-3 px-4 py-3 text-[15px]"><span><span className="num font-bold">{i.qty}</span> × {i.name}{i.note && <em className="block text-sm text-warn not-italic">{i.note}</em>}</span><span className="num">{inr(i.unitPricePaise * i.qty)}</span></li>
+      ))}
+    </ul>
+  );
+
+  const payBlock = (
+    <div>
+      {due > 0 ? <PaymentForm order={order} due={due} canPay={can('payments.record')} onPaid={onPaid} /> : (
+        <div className="rounded-[10px] bg-forest-soft p-6 text-forest">
+          <CheckCircle size={40} weight="fill" />
+          <p className="mt-2 text-xl font-bold">{t('Paid')}</p>
+          <p className="num text-sm">{inr(order.paidPaise)}</p>
+        </div>
+      )}
+      <div className="mt-4 flex flex-col gap-2">
+        <Button variant={due > 0 ? 'ghost' : 'primary'} size="lg" onClick={onDone}>{due > 0 ? 'Pay later' : compact ? 'New order' : 'Close'}</Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {compact ? (
+        <div className="flex flex-col gap-4">{summary}{payBlock}{printBlock}{itemsList}</div>
+      ) : (
+        <div className="grid gap-6 min-[768px]:grid-cols-2">
+          <div className="flex flex-col gap-4">{summary}{printBlock}{itemsList}</div>
+          {payBlock}
+        </div>
+      )}
       <ReceiptModal open={showReceipt} onClose={() => setShowReceipt(false)} token={order.receiptToken} billNo={order.billNo} orderId={order._id} />
-    </Modal>
+    </>
   );
 }
 
