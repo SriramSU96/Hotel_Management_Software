@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Image, Platform, ScrollView, Text, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../lib/api';
+import { api, assetUrl } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { inr, toPaise } from '../lib/format';
 import { includesText, usePaged } from '../lib/paging';
@@ -104,16 +105,32 @@ function ProductSheet({ initial, cats, onClose }: { initial: Partial<Product>; c
   const canPrice = can('price.edit');
   const done = () => { qc.invalidateQueries({ queryKey: ['products'] }); onClose(); };
   const paise = (s: string) => (s.trim() === '' ? null : toPaise(s));
+  const [photo, setPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const pick = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 });
+    if (!r.canceled && r.assets[0]) setPhoto(r.assets[0]);
+  };
+  // the server crops the photo square and shrinks it; max 6 MB
+  const upload = async (id: string) => {
+    if (!photo) return;
+    const fd = new FormData();
+    const fileName = photo.fileName ?? 'photo.jpg';
+    if (Platform.OS === 'web') fd.append('image', await (await fetch(photo.uri)).blob(), fileName);
+    else fd.append('image', { uri: photo.uri, name: fileName, type: photo.mimeType ?? 'image/jpeg' } as unknown as Blob);
+    await api(`/products/${id}/image`, { form: fd });
+  };
 
   const save = useMutation({
     mutationFn: async () => {
       if (isNew) {
-        await api('/products', { body: { categoryId, name: name.trim(), nameTa: nameTa.trim() || undefined, pricePaise: toPaise(price), takeawayPricePaise: paise(take), parcelPricePaise: paise(parcel), starred, status } });
+        const r = await api<{ product: { _id: string } }>('/products', { body: { categoryId, name: name.trim(), nameTa: nameTa.trim() || undefined, pricePaise: toPaise(price), takeawayPricePaise: paise(take), parcelPricePaise: paise(parcel), starred, status } });
+        await upload(r.product._id);
         return;
       }
       await api(`/products/${initial._id}`, { method: 'PUT', body: { categoryId, name: name.trim(), nameTa: nameTa.trim() || undefined, status } });
       if (canPrice) await api(`/products/${initial._id}/price`, { method: 'PUT', body: { pricePaise: toPaise(price), takeawayPricePaise: paise(take), parcelPricePaise: paise(parcel) } });
       if (starred !== !!initial.starred) await api(`/products/${initial._id}/star`, { method: 'PUT', body: { starred } });
+      await upload(initial._id as string);
     },
     onSuccess: () => { toast.ok('Saved'); done(); }, onError: (e) => toast.error(errText(e)),
   });
@@ -139,12 +156,15 @@ function ProductSheet({ initial, cats, onClose }: { initial: Partial<Product>; c
       <Text style={{ fontSize: 12, fontWeight: '500', color: C.soft }}>Availability</Text>
       <Chips value={status} onChange={setStatus} options={STATUS} />
       <Chip label={starred ? '\u2605 In Quick order' : '\u2606 Add to Quick order'} active={starred} onPress={() => setStarred(!starred)} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        {(photo?.uri ?? assetUrl(initial.imageUrl)) ? <Image source={{ uri: photo?.uri ?? assetUrl(initial.imageUrl) }} style={{ width: 84, height: 84, borderRadius: 14, backgroundColor: C.forestSoft }} resizeMode="cover" /> : <View style={{ width: 84, height: 84, borderRadius: 14, backgroundColor: C.forestSoft, alignItems: 'center', justifyContent: 'center' }}><Feather name="image" size={28} color={C.forest} /></View>}
+        <View style={{ flex: 1, gap: 6 }}><Btn title={photo || initial.imageUrl ? 'Change photo' : 'Add photo'} variant="soft" onPress={pick} /><Text style={{ color: C.soft, fontSize: 12 }}>{photo ? 'The new photo is saved with Save.' : 'JPG, PNG or WebP. It is cropped square.'}</Text></View>
+      </View>
       <ErrorNote error={save.error ?? remove.error} />
       <Btn title={isNew ? 'Add food' : 'Save changes'} size="lg" onPress={() => save.mutate()} busy={save.isPending} disabled={!ok || (isNew && !canPrice)} />
       {!isNew && (confirmDel
         ? <View style={{ flexDirection: 'row', gap: 10 }}><Btn title="Keep" variant="ghost" style={{ flex: 1 }} onPress={() => setConfirmDel(false)} /><Btn title="Delete food" variant="danger" style={{ flex: 1 }} onPress={() => remove.mutate()} busy={remove.isPending} /></View>
         : <Btn title="Delete" variant="ghost" onPress={() => setConfirmDel(true)} />)}
-      <Text style={{ color: C.soft, fontSize: 12 }}>Photos are added from the web app.</Text>
     </Sheet>
   );
 }

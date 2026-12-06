@@ -31,7 +31,7 @@ export default function StockScreen() {
         <Chips value={tab} onChange={setTab} options={tabs} />
         {tab === 'stock' && <StockTab items={items.data ?? []} loading={items.isLoading} error={items.error} canEdit={can('stock.edit') || can('waste.record')} />}
         {tab === 'ledger' && <LedgerTab />}
-        {tab === 'purchases' && <PurchasesTab />}
+        {tab === 'purchases' && <PurchasesTab ingredients={items.data ?? []} />}
       </ScrollView>
       {adding && <AddItemSheet onClose={() => setAdding(false)} />}
     </Screen>
@@ -205,7 +205,82 @@ function LedgerTab() {
   );
 }
 
-function PurchasesTab() {
+/** Receive stock against a supplier bill: pick the supplier, enter the invoice number, add each item with quantity and cost. */
+function ReceiveSheet({ ingredients, onClose }: { ingredients: Ingredient[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const sup = useQuery({ queryKey: ['suppliers'], queryFn: () => api<{ suppliers: { _id: string; name: string }[] }>('/stock/suppliers').then((r) => r.suppliers) });
+  const [supplierId, setSupplierId] = useState('');
+  const [newSup, setNewSup] = useState('');
+  const [invoice, setInvoice] = useState('');
+  const [lines, setLines] = useState<{ ing: Ingredient; qty: number; unit: string; costPaise: number }[]>([]);
+  const [ing, setIng] = useState<Ingredient | null>(null);
+  const [find, setFind] = useState('');
+  const [qty, setQty] = useState('');
+  const [unit, setUnit] = useState('');
+  const [cost, setCost] = useState('');
+  const total = lines.reduce((a, l) => a + l.costPaise, 0);
+  const addLine = () => {
+    if (!ing || !(num(qty) > 0)) return;
+    setLines([...lines, { ing, qty: num(qty), unit, costPaise: cost ? toPaise(cost) : 0 }]);
+    setIng(null); setQty(''); setCost(''); setFind('');
+  };
+  const save = useMutation({
+    mutationFn: async () => {
+      let sid: string | undefined = supplierId || undefined;
+      if (newSup.trim()) sid = (await api<{ supplier: { _id: string } }>('/stock/suppliers', { body: { name: newSup.trim() } })).supplier._id;
+      await api('/stock/purchases', { body: { supplierId: sid, invoiceRef: invoice.trim() || undefined, items: lines.map((l) => ({ ingredientId: l.ing._id, qty: l.qty, unit: l.unit, costPaise: l.costPaise })) } });
+    },
+    onSuccess: () => { toast.ok('Stock received'); for (const k of ['purchases', 'ingredients', 'ledger', 'suppliers']) qc.invalidateQueries({ queryKey: [k] }); onClose(); },
+    onError: (e) => toast.error(errText(e)),
+  });
+  const matches = ingredients.filter((i) => includesText([i.name, i.nameTa], find)).slice(0, 8);
+  return (
+    <Sheet open onClose={onClose} title="Receive stock" wide>
+      <Text style={{ fontSize: 12, fontWeight: '500', color: C.soft }}>Supplier</Text>
+      <Chips scroll value={supplierId} onChange={(v) => { setSupplierId(v); setNewSup(''); }} options={[{ value: '', label: 'No supplier' }, ...(sup.data ?? []).map((s) => ({ value: s._id, label: s.name }))]} />
+      <Input label="Or a new supplier" value={newSup} onChangeText={(v) => { setNewSup(v); if (v) setSupplierId(''); }} autoCapitalize="words" />
+      <Input label="Invoice number (optional)" value={invoice} onChangeText={setInvoice} autoCapitalize="characters" />
+
+      <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: 12, padding: 12, gap: 10 }}>
+        <Text style={{ fontWeight: '700', color: C.ink }}>Add an item from the bill</Text>
+        {!ing ? (
+          <>
+            <SearchBox value={find} onChange={setFind} placeholder="Search item" />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{matches.map((i) => <Chip key={i._id} label={i.name} onPress={() => { setIng(i); setUnit(i.baseUnit); }} />)}</View>
+          </>
+        ) : (
+          <>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ fontWeight: '700', fontSize: 16, color: C.ink }}>{ing.name}</Text><Btn title="Change" size="sm" variant="ghost" onPress={() => setIng(null)} /></View>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}><Input label="Quantity" keyboardType="decimal-pad" value={qty} onChangeText={setQty} /></View>
+              <View style={{ flex: 1 }}><Input label={'Cost for this line (\u20b9)'} keyboardType="decimal-pad" value={cost} onChangeText={setCost} /></View>
+            </View>
+            {unitsFor(ing.baseUnit).length > 1 && <Chips value={unit} onChange={setUnit} options={unitsFor(ing.baseUnit).map((u) => ({ value: u, label: u }))} />}
+            <Btn title="Add to bill" variant="soft" onPress={addLine} disabled={!(num(qty) > 0)} />
+          </>
+        )}
+      </View>
+
+      {lines.length > 0 && (
+        <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: 12 }}>
+          {lines.map((l, i) => (
+            <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: i === 0 ? 0 : 1, borderColor: C.line }}>
+              <Text style={{ flex: 1, color: C.ink }}><Text style={{ fontWeight: '800' }}>{l.qty} {l.unit}</Text> {l.ing.name}</Text>
+              <Text style={{ fontWeight: '700', color: C.ink }}>{inr(l.costPaise, { short: true })}</Text>
+              <Btn title={'\u2715'} size="sm" variant="ghost" onPress={() => setLines(lines.filter((_, k) => k !== i))} />
+            </View>
+          ))}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, borderTopWidth: 1, borderColor: C.line, backgroundColor: C.headBg }}><Text style={{ fontWeight: '700', color: C.ink }}>Bill total</Text><Text style={{ fontWeight: '800', fontSize: 18, color: C.forest }}>{inr(total)}</Text></View>
+        </View>
+      )}
+      <ErrorNote error={save.error} />
+      <Btn title="Receive stock" size="lg" onPress={() => save.mutate()} busy={save.isPending} disabled={lines.length === 0} />
+    </Sheet>
+  );
+}
+
+function PurchasesTab({ ingredients }: { ingredients: Ingredient[] }) {
+  const [receiving, setReceiving] = useState(false);
   const q = useQuery({ queryKey: ['purchases'], queryFn: () => api<{ purchases: any[] }>('/stock/purchases') });
   const [search, setSearch] = useState('');
   const rows = useMemo(() => (q.data?.purchases ?? []).filter((p) => includesText([p.supplierId?.name, p.invoiceRef, ...(p.items ?? []).map((i: any) => i.name)], search)), [q.data, search]);
@@ -226,10 +301,12 @@ function PurchasesTab() {
   );
   return (
     <>
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}><Btn title="+ Receive stock" onPress={() => setReceiving(true)} /></View>
+      {receiving && <ReceiveSheet ingredients={ingredients} onClose={() => setReceiving(false)} />}
       <Card style={{ padding: 12 }}><View style={{ flexDirection: 'row' }}><SearchBox label="Search" value={search} onChange={(v) => { setSearch(v); paged.resetPage(); }} placeholder="Supplier, invoice, item" /></View></Card>
       {q.error ? <ErrorNote error={q.error} /> : q.isLoading ? <Skeleton height={120} /> : (
         <DataTable columns={columns} rows={paged.slice} rowKey={(p) => p._id} renderCard={card}
-          empty={<Card><Empty title="No purchases yet" hint="Receive stock with a supplier bill from the web app." /></Card>}
+          empty={<Card><Empty title="No purchases yet" hint="Tap + Receive stock when a supplier delivers." /></Card>}
           footer={<Pager page={paged.page} pageSize={paged.pageSize} total={paged.total} onPage={paged.setPage} onPageSize={paged.setPageSize} />} />
       )}
     </>

@@ -2,9 +2,9 @@
 
 One React Native / Expo codebase that runs in the browser and as an Android app. It talks to the same server as the web app (`apps/server`).
 
-Screens (same permissions as the web app): sign in, **Dashboard**, **New order** (menu, cart, type-in quantity, notes, discount, and payment on the same screen), **Orders** (header, sort, filters, paginator, bill, cancel, complete), **Kitchen**, **Stock** (levels, stock in / count / waste, ledger, purchases), **Money** (cash drawer, expenses), and under More: Verify bills, Print queue, Menu & prices, Tables & QR, Customers, Settings (team, restaurant, history).
+Screens (same permissions as the web app): sign in, **Dashboard**, **New order** (menu, cart, type-in quantity, notes, discount, and payment on the same screen), **Orders** (header, sort, filters, paginator, bill, cancel, complete), **Kitchen**, **Stock** (levels, stock in / count / waste, ledger, purchases), **Money** (cash drawer, expenses), and under More: Reports & export (summary, items sold, verified bills, CSV), Verify bills, Print queue, Menu & prices, Tables & QR, Customers, Settings (team, restaurant, history).
 
-Tablet: collapsible side menu (icons only until you tap the arrow). Phone: bottom tabs. Not in the app (use the web app): reports and exports, printing and message setup, product photos, QR card printing, receiving stock with a supplier bill.
+Tablet: collapsible side menu (icons only until you tap the arrow). Phone: bottom tabs. Not in the app (use the web app): printing and message setup (printer bridge, WhatsApp / email).
 
 ## 1. Server (one time)
 

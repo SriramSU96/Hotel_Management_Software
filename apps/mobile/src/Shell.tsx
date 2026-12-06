@@ -16,6 +16,7 @@ import CustomersScreen from './screens/CustomersScreen';
 import VerifyScreen from './screens/VerifyScreen';
 import PrintsScreen from './screens/PrintsScreen';
 import SettingsScreen from './screens/SettingsScreen';
+import ReportsScreen from './screens/ReportsScreen';
 import MoreScreen, { type MoreEntry } from './screens/MoreScreen';
 
 type Icon = keyof typeof Feather.glyphMap;
@@ -34,6 +35,7 @@ const WIDE_ONLY: Item[] = [
   { key: 'money', label: 'Money', short: 'Money', icon: 'credit-card', hint: 'Cash drawer and expenses', perm: ['cash.manage', 'expenses.manage'] },
 ];
 const SUB: Item[] = [
+  { key: 'reports', label: 'Reports & export', short: 'Reports', icon: 'bar-chart-2', hint: 'Sales, items, verified bills, CSV export', perm: ['reports.view'] },
   { key: 'verify', label: 'Verify bills', short: 'Verify', icon: 'check-circle', hint: 'Check a digital bill', perm: ['bills.verify'] },
   { key: 'prints', label: 'Print queue', short: 'Prints', icon: 'printer', hint: 'Printer status and waiting prints', perm: ['printers.view'] },
   { key: 'menu', label: 'Menu & prices', short: 'Menu', icon: 'book-open', hint: 'Foods, prices and availability', perm: ['menu.edit'] },
@@ -63,7 +65,7 @@ export default function Shell() {
   const screens: Record<string, ReactElement> = {
     dashboard: <DashboardScreen />, pos: <PosScreen />, orders: <OrdersScreen />, kitchen: <KitchenScreen />,
     stock: <StockScreen />, money: <MoneyScreen />, verify: <VerifyScreen />, prints: <PrintsScreen />,
-    menu: <MenuScreen />, tables: <TablesScreen />, customers: <CustomersScreen />, settings: <SettingsScreen />,
+    menu: <MenuScreen />, tables: <TablesScreen />, customers: <CustomersScreen />, settings: <SettingsScreen />, reports: <ReportsScreen />,
     more: <MoreScreen entries={entries} onOpen={setTab} />,
   };
   const label = [...MAIN, ...WIDE_ONLY, ...SUB].find((i) => i.key === tab)?.label;
